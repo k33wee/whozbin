@@ -1,0 +1,20 @@
+[project]
+name = "whozbin"
+version = "0.1.0"
+description = "Human presence recorder with webcam detection and Telegram upload"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "opencv-python>=4.13.0.92",
+    "requests>=2.34.2",
+]
+
+[project.optional-dependencies]
+huggingface = [
+    "pillow",
+    "torch",
+    "transformers",
+]
+
+[project.scripts]
+whozbin = "main:main"

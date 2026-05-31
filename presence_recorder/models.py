@@ -1,0 +1,23 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+
+@dataclass(frozen=True, slots=True)
+class Detection:
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    confidence: float
+    label: str = "person"
+
+
+@dataclass(slots=True)
+class RecorderState:
+    presence_started_at: Optional[float] = None
+    absence_started_at: Optional[float] = None
+    recording_started_at: Optional[float] = None
+    output_path: Optional[Path] = None

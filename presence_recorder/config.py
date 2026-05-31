@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+
+# -----------------------------------------------------------------------------
+# User configuration
+# -----------------------------------------------------------------------------
+TELEGRAM_BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
+TELEGRAM_CHAT_ID = "YOUR_TELEGRAM_CHAT_ID"  # Example: "@my_channel" or "-1001234567890"
+
+DETECTOR_BACKEND = "hog"  # Options: "hog", "huggingface"
+HUGGINGFACE_MODEL_NAME = "hustvl/yolos-tiny"
+
+CAMERA_INDEX = 0
+OUTPUT_DIR = Path("recordings")
+WINDOW_NAME = "Human Presence Recorder"
+
+PRESENCE_TRIGGER_SECONDS = 5.0
+ABSENCE_STOP_SECONDS = 5.0
+
+CAMERA_WIDTH = 1280
+CAMERA_HEIGHT = 720
+DEFAULT_RECORDING_FPS = 20.0
+CAMERA_RECONNECT_DELAY_SECONDS = 2.0
+
+DETECTION_RESIZE_WIDTH = 960
+MIN_DETECTION_CONFIDENCE = 0.25
+MIN_DETECTION_HEIGHT = 96
+
+HOG_WIN_STRIDE = (8, 8)
+HOG_PADDING = (8, 8)
+HOG_SCALE = 1.05
+HOG_HIT_THRESHOLD = 0.0
+HOG_GROUP_THRESHOLD = 2.0
+
+HUGGINGFACE_THRESHOLD = 0.55
+PERSON_LABELS = ("person",)
+
+TELEGRAM_UPLOAD_TIMEOUT = (10, 300)
+TELEGRAM_MAX_RETRIES = 3
+
+
+@dataclass(frozen=True, slots=True)
+class TelegramConfig:
+    bot_token: str
+    chat_id: str
+    upload_timeout: tuple[int, int]
+    max_retries: int
+
+    @property
+    def enabled(self) -> bool:
+        invalid_values = {
+            "",
+            "YOUR_TELEGRAM_BOT_TOKEN",
+            "YOUR_TELEGRAM_CHAT_ID",
+        }
+        return self.bot_token not in invalid_values and self.chat_id not in invalid_values
+
+
+@dataclass(frozen=True, slots=True)
+class CameraConfig:
+    index: int
+    width: int
+    height: int
+    fps: float
+    reconnect_delay_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingConfig:
+    output_dir: Path
+    trigger_seconds: float
+    stop_seconds: float
+    default_fps: float
+
+
+@dataclass(frozen=True, slots=True)
+class DetectorConfig:
+    backend: str
+    resize_width: int
+    min_confidence: float
+    min_detection_height: int
+    hog_win_stride: tuple[int, int]
+    hog_padding: tuple[int, int]
+    hog_scale: float
+    hog_hit_threshold: float
+    hog_group_threshold: float
+    huggingface_model_name: str
+    huggingface_threshold: float
+    person_labels: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DisplayConfig:
+    window_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class AppConfig:
+    telegram: TelegramConfig
+    camera: CameraConfig
+    recording: RecordingConfig
+    detector: DetectorConfig
+    display: DisplayConfig
+
+
+def build_config() -> AppConfig:
+    return AppConfig(
+        telegram=TelegramConfig(
+            bot_token=TELEGRAM_BOT_TOKEN.strip(),
+            chat_id=TELEGRAM_CHAT_ID.strip(),
+            upload_timeout=TELEGRAM_UPLOAD_TIMEOUT,
+            max_retries=TELEGRAM_MAX_RETRIES,
+        ),
+        camera=CameraConfig(
+            index=CAMERA_INDEX,
+            width=CAMERA_WIDTH,
+            height=CAMERA_HEIGHT,
+            fps=DEFAULT_RECORDING_FPS,
+            reconnect_delay_seconds=CAMERA_RECONNECT_DELAY_SECONDS,
+        ),
+        recording=RecordingConfig(
+            output_dir=OUTPUT_DIR,
+            trigger_seconds=PRESENCE_TRIGGER_SECONDS,
+            stop_seconds=ABSENCE_STOP_SECONDS,
+            default_fps=DEFAULT_RECORDING_FPS,
+        ),
+        detector=DetectorConfig(
+            backend=DETECTOR_BACKEND.strip().lower(),
+            resize_width=DETECTION_RESIZE_WIDTH,
+            min_confidence=MIN_DETECTION_CONFIDENCE,
+            min_detection_height=MIN_DETECTION_HEIGHT,
+            hog_win_stride=HOG_WIN_STRIDE,
+            hog_padding=HOG_PADDING,
+            hog_scale=HOG_SCALE,
+            hog_hit_threshold=HOG_HIT_THRESHOLD,
+            hog_group_threshold=HOG_GROUP_THRESHOLD,
+            huggingface_model_name=HUGGINGFACE_MODEL_NAME,
+            huggingface_threshold=HUGGINGFACE_THRESHOLD,
+            person_labels=tuple(label.lower() for label in PERSON_LABELS),
+        ),
+        display=DisplayConfig(window_name=WINDOW_NAME),
+    )

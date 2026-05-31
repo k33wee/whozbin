@@ -1,0 +1,3 @@
+.github/instructions/*
+__pycache__/
+recordings/
