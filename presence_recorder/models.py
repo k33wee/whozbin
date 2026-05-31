@@ -12,12 +12,12 @@ class Detection:
     x2: int
     y2: int
     confidence: float
-    label: str = "person"
+    label: str = "activity"
 
 
 @dataclass(slots=True)
 class RecorderState:
-    presence_started_at: Optional[float] = None
-    absence_started_at: Optional[float] = None
+    activity_started_at: Optional[float] = None
+    inactivity_started_at: Optional[float] = None
     recording_started_at: Optional[float] = None
     output_path: Optional[Path] = None

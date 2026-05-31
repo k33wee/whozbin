@@ -1,3 +1,4 @@
 .github/instructions/*
 __pycache__/
 recordings/
+.DS_Store

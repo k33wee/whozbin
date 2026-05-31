@@ -29,23 +29,23 @@ def draw_overlay(
 
     lines = [
         f"Recording: {'YES' if recording_enabled else 'NO'}",
-        f"People detected: {len(detections)}",
+        f"Detected regions: {len(detections)}",
     ]
 
     if recording_enabled:
         if state.recording_started_at is not None:
             lines.append(f"Recording duration: {now - state.recording_started_at:.1f}s")
-        if state.absence_started_at is not None:
-            remaining = max(0.0, recording_config.stop_seconds - (now - state.absence_started_at))
-            lines.append(f"Stop in: {remaining:.1f}s if no person returns")
+        if state.inactivity_started_at is not None:
+            remaining = max(0.0, recording_config.stop_seconds - (now - state.inactivity_started_at))
+            lines.append(f"Stop in: {remaining:.1f}s if no activity returns")
         else:
             lines.append("Stop timer: idle")
     else:
-        if state.presence_started_at is not None:
-            remaining = max(0.0, recording_config.trigger_seconds - (now - state.presence_started_at))
-            lines.append(f"Record in: {remaining:.1f}s if person stays")
+        if state.activity_started_at is not None:
+            remaining = max(0.0, recording_config.trigger_seconds - (now - state.activity_started_at))
+            lines.append(f"Record in: {remaining:.1f}s if activity continues")
         else:
-            lines.append("Record timer: waiting for person")
+            lines.append("Record timer: waiting for activity")
 
     y = 30
     for line in lines:

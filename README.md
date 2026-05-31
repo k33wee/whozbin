@@ -1,6 +1,6 @@
 # whozbin
 
-Human presence recorder with webcam-based person detection, automatic recording, and asynchronous Telegram video upload.
+Camera activity recorder with webcam-based motion detection, optional person detection backends, automatic recording, and asynchronous Telegram video upload.
 
 ## Setup with uv
 
@@ -22,9 +22,10 @@ Edit `presence_recorder/config.py` to set:
 
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_CHAT_ID`
-- `DETECTOR_BACKEND` (`"hog"` or `"huggingface"`)
+- `DETECTOR_BACKEND` (`"motion"`, `"hog"`, or `"huggingface"`)
 
 ## Detector recommendation for a MacBook M3 Pro
 
-- Use `hog` for the default realtime-friendly local workflow.
-- Use `huggingface` only when you want to trade more setup and heavier inference for potentially better accuracy.
+- Use `motion` for the default static-camera workflow when you want reliable record-on-movement behavior.
+- Use `hog` or `huggingface` only when you specifically need person classification rather than general activity.
+- Motion detection is intentionally more permissive: it will trigger on moving people and other moving foreground objects, and it may stop recording if someone stays completely still for the full stop timeout.

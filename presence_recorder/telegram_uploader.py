@@ -91,7 +91,7 @@ class TelegramUploader:
             raise FileNotFoundError(f"Video file does not exist: {file_path}")
 
         url = f"https://api.telegram.org/bot{self.config.bot_token}/sendVideo"
-        caption = f"Human detection recording: {file_path.name}"
+        caption = f"Activity recording: {file_path.name}"
 
         with file_path.open("rb") as video_file:
             response = session.post(

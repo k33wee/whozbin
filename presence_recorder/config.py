@@ -10,12 +10,12 @@ from pathlib import Path
 TELEGRAM_BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
 TELEGRAM_CHAT_ID = "YOUR_TELEGRAM_CHAT_ID"  # Example: "@my_channel" or "-1001234567890"
 
-DETECTOR_BACKEND = "hog"  # Options: "hog", "huggingface"
+DETECTOR_BACKEND = "motion"  # Options: "motion", "hog", "huggingface"
 HUGGINGFACE_MODEL_NAME = "hustvl/yolos-tiny"
 
 CAMERA_INDEX = 0
 OUTPUT_DIR = Path("recordings")
-WINDOW_NAME = "Human Presence Recorder"
+WINDOW_NAME = "Whozbin Activity Recorder"
 
 PRESENCE_TRIGGER_SECONDS = 5.0
 ABSENCE_STOP_SECONDS = 5.0
@@ -34,6 +34,16 @@ HOG_PADDING = (8, 8)
 HOG_SCALE = 1.05
 HOG_HIT_THRESHOLD = 0.0
 HOG_GROUP_THRESHOLD = 2.0
+
+MOTION_HISTORY = 120
+MOTION_VAR_THRESHOLD = 32.0
+MOTION_DETECT_SHADOWS = False
+MOTION_LEARNING_RATE = -1.0
+MOTION_BLUR_KERNEL_SIZE = 7
+MOTION_THRESHOLD_VALUE = 200
+MOTION_MORPH_KERNEL_SIZE = 5
+MOTION_MIN_AREA = 2500
+MOTION_WARMUP_FRAMES = 45
 
 HUGGINGFACE_THRESHOLD = 0.55
 PERSON_LABELS = ("person",)
@@ -87,6 +97,15 @@ class DetectorConfig:
     hog_scale: float
     hog_hit_threshold: float
     hog_group_threshold: float
+    motion_history: int
+    motion_var_threshold: float
+    motion_detect_shadows: bool
+    motion_learning_rate: float
+    motion_blur_kernel_size: int
+    motion_threshold_value: int
+    motion_morph_kernel_size: int
+    motion_min_area: int
+    motion_warmup_frames: int
     huggingface_model_name: str
     huggingface_threshold: float
     person_labels: tuple[str, ...]
@@ -137,6 +156,15 @@ def build_config() -> AppConfig:
             hog_scale=HOG_SCALE,
             hog_hit_threshold=HOG_HIT_THRESHOLD,
             hog_group_threshold=HOG_GROUP_THRESHOLD,
+            motion_history=MOTION_HISTORY,
+            motion_var_threshold=MOTION_VAR_THRESHOLD,
+            motion_detect_shadows=MOTION_DETECT_SHADOWS,
+            motion_learning_rate=MOTION_LEARNING_RATE,
+            motion_blur_kernel_size=MOTION_BLUR_KERNEL_SIZE,
+            motion_threshold_value=MOTION_THRESHOLD_VALUE,
+            motion_morph_kernel_size=MOTION_MORPH_KERNEL_SIZE,
+            motion_min_area=MOTION_MIN_AREA,
+            motion_warmup_frames=MOTION_WARMUP_FRAMES,
             huggingface_model_name=HUGGINGFACE_MODEL_NAME,
             huggingface_threshold=HUGGINGFACE_THRESHOLD,
             person_labels=tuple(label.lower() for label in PERSON_LABELS),

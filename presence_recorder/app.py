@@ -14,7 +14,7 @@ from presence_recorder.recorder import VideoRecorder
 from presence_recorder.telegram_uploader import TelegramUploader
 
 
-class HumanPresenceRecorderApp:
+class ActivityRecorderApp:
     def __init__(self, config: AppConfig) -> None:
         self.config = config
         self.state = RecorderState()
@@ -73,45 +73,48 @@ class HumanPresenceRecorderApp:
         self.uploader.close()
         logging.info("Shutdown complete.")
 
-    def _update_recording_state(self, now: float, human_detected: bool, frame) -> bool:
+    def _update_recording_state(self, now: float, activity_detected: bool, frame) -> bool:
         should_stop_recording = False
 
-        if human_detected:
-            self.state.absence_started_at = None
+        if activity_detected:
+            self.state.inactivity_started_at = None
 
             if not self.recorder.is_recording:
-                if self.state.presence_started_at is None:
-                    self.state.presence_started_at = now
+                if self.state.activity_started_at is None:
+                    self.state.activity_started_at = now
 
-                if now - self.state.presence_started_at >= self.config.recording.trigger_seconds:
+                if now - self.state.activity_started_at >= self.config.recording.trigger_seconds:
                     try:
                         output_path = self.recorder.start(frame.shape, self.camera.get_fps())
                     except Exception as exc:
                         logging.error("Failed to start recording: %s", exc)
-                        self.state.presence_started_at = now
+                        self.state.activity_started_at = now
                     else:
                         self.state.output_path = output_path
                         self.state.recording_started_at = now
             else:
-                self.state.presence_started_at = now
+                self.state.activity_started_at = now
         else:
             if self.recorder.is_recording:
-                if self.state.absence_started_at is None:
-                    self.state.absence_started_at = now
-                elif now - self.state.absence_started_at >= self.config.recording.stop_seconds:
+                if self.state.inactivity_started_at is None:
+                    self.state.inactivity_started_at = now
+                elif now - self.state.inactivity_started_at >= self.config.recording.stop_seconds:
                     should_stop_recording = True
             else:
-                self.state.presence_started_at = None
+                self.state.activity_started_at = None
 
         return should_stop_recording
 
     def _stop_recording(self) -> None:
         completed_path = self.recorder.stop()
-        self.state.presence_started_at = None
-        self.state.absence_started_at = None
+        self.state.activity_started_at = None
+        self.state.inactivity_started_at = None
         self.state.recording_started_at = None
         self.state.output_path = None
 
         if completed_path is not None:
             logging.info("Stopped recording. Saved file: %s", completed_path)
             self.uploader.enqueue(completed_path)
+
+
+HumanPresenceRecorderApp = ActivityRecorderApp
