@@ -15,7 +15,13 @@ def draw_overlay(
     recording_config: RecordingConfig,
 ) -> None:
     for detection in detections:
-        cv2.rectangle(frame, (detection.x1, detection.y1), (detection.x2, detection.y2), (0, 200, 0), 2)
+        cv2.rectangle(
+            frame,
+            (detection.x1, detection.y1),
+            (detection.x2, detection.y2),
+            (0, 200, 0),
+            2,
+        )
         label = f"{detection.label} {detection.confidence:.2f}"
         cv2.putText(
             frame,
@@ -36,18 +42,25 @@ def draw_overlay(
         if state.recording_started_at is not None:
             lines.append(f"Recording duration: {now - state.recording_started_at:.1f}s")
         if state.inactivity_started_at is not None:
-            remaining = max(0.0, recording_config.stop_seconds - (now - state.inactivity_started_at))
+            remaining = max(
+                0.0, recording_config.stop_seconds - (now - state.inactivity_started_at)
+            )
             lines.append(f"Stop in: {remaining:.1f}s if no activity returns")
         else:
             lines.append("Stop timer: idle")
     else:
         if state.activity_started_at is not None:
-            remaining = max(0.0, recording_config.trigger_seconds - (now - state.activity_started_at))
+            remaining = max(
+                0.0,
+                recording_config.trigger_seconds - (now - state.activity_started_at),
+            )
             lines.append(f"Record in: {remaining:.1f}s if activity continues")
         else:
             lines.append("Record timer: waiting for activity")
 
     y = 30
     for line in lines:
-        cv2.putText(frame, line, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        cv2.putText(
+            frame, line, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2
+        )
         y += 30

@@ -24,13 +24,17 @@ class CameraManager:
         if ok and frame is not None:
             return frame
 
-        logging.error("Camera frame read failed. Releasing camera and attempting reconnect.")
+        logging.error(
+            "Camera frame read failed. Releasing camera and attempting reconnect."
+        )
         self.release()
         self._camera = self._reconnect()
 
         ok, frame = self._camera.read()
         if not ok or frame is None:
-            raise RuntimeError("Camera reconnect succeeded but frame read still failed.")
+            raise RuntimeError(
+                "Camera reconnect succeeded but frame read still failed."
+            )
 
         return frame
 
@@ -75,10 +79,16 @@ class CameraManager:
 
             ok, _ = camera.read()
             if ok:
-                logging.info("Opened camera index %s using backend %s.", self.config.index, backend)
+                logging.info(
+                    "Opened camera index %s using backend %s.",
+                    self.config.index,
+                    backend,
+                )
                 return camera
 
             camera.release()
-            last_error = f"Backend {backend} opened camera but failed to read the first frame."
+            last_error = (
+                f"Backend {backend} opened camera but failed to read the first frame."
+            )
 
         raise RuntimeError(last_error)

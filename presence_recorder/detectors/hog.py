@@ -18,7 +18,9 @@ class HOGPersonDetector:
         self.hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
 
     def detect(self, frame) -> list[Detection]:
-        processed_frame, scale_x, scale_y = resize_for_detection(frame, self.config.resize_width)
+        processed_frame, scale_x, scale_y = resize_for_detection(
+            frame, self.config.resize_width
+        )
         rects, weights = self.hog.detectMultiScale(
             processed_frame,
             winStride=self.config.hog_win_stride,
@@ -31,7 +33,10 @@ class HOGPersonDetector:
         detections: list[Detection] = []
         for (x, y, w, h), weight in zip(rects, weights):
             confidence = float(weight)
-            if confidence < self.config.min_confidence or h < self.config.min_detection_height:
+            if (
+                confidence < self.config.min_confidence
+                or h < self.config.min_detection_height
+            ):
                 continue
 
             detections.append(

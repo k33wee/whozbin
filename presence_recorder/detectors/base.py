@@ -8,5 +8,4 @@ from presence_recorder.models import Detection
 class PersonDetector(Protocol):
     backend_name: str
 
-    def detect(self, frame) -> list[Detection]:
-        ...
+    def detect(self, frame) -> list[Detection]: ...

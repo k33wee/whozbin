@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 # -----------------------------------------------------------------------------
 # User configuration
 # -----------------------------------------------------------------------------
-TELEGRAM_BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
-TELEGRAM_CHAT_ID = "YOUR_TELEGRAM_CHAT_ID"  # Example: "@my_channel" or "-1001234567890"
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
 DETECTOR_BACKEND = "motion"  # Options: "motion", "hog", "huggingface"
 HUGGINGFACE_MODEL_NAME = "hustvl/yolos-tiny"
@@ -66,7 +71,9 @@ class TelegramConfig:
             "YOUR_TELEGRAM_BOT_TOKEN",
             "YOUR_TELEGRAM_CHAT_ID",
         }
-        return self.bot_token not in invalid_values and self.chat_id not in invalid_values
+        return (
+            self.bot_token not in invalid_values and self.chat_id not in invalid_values
+        )
 
 
 @dataclass(frozen=True, slots=True)

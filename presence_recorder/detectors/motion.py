@@ -33,10 +33,14 @@ class MotionDetector:
         )
 
     def detect(self, frame) -> list[Detection]:
-        processed_frame, scale_x, scale_y = resize_for_detection(frame, self.config.resize_width)
+        processed_frame, scale_x, scale_y = resize_for_detection(
+            frame, self.config.resize_width
+        )
 
         if self.blur_kernel_size[0] > 1:
-            processed_frame = cv2.GaussianBlur(processed_frame, self.blur_kernel_size, 0)
+            processed_frame = cv2.GaussianBlur(
+                processed_frame, self.blur_kernel_size, 0
+            )
 
         foreground_mask = self.background_subtractor.apply(
             processed_frame,
@@ -65,7 +69,9 @@ class MotionDetector:
         )
         cleaned_mask = cv2.dilate(cleaned_mask, self.morph_kernel, iterations=2)
 
-        contours, _ = cv2.findContours(cleaned_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours, _ = cv2.findContours(
+            cleaned_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
 
         detections: list[Detection] = []
         for contour in contours:
@@ -85,5 +91,10 @@ class MotionDetector:
                 )
             )
 
-        detections.sort(key=lambda detection: (detection.x2 - detection.x1) * (detection.y2 - detection.y1), reverse=True)
+        detections.sort(
+            key=lambda detection: (
+                (detection.x2 - detection.x1) * (detection.y2 - detection.y1)
+            ),
+            reverse=True,
+        )
         return detections

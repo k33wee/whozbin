@@ -18,7 +18,9 @@ class TelegramUploader:
     def __init__(self, config: TelegramConfig) -> None:
         self.config = config
         self._queue: queue.Queue[Optional[Path]] = queue.Queue()
-        self._thread = threading.Thread(target=self._worker, name="telegram-uploader", daemon=True)
+        self._thread = threading.Thread(
+            target=self._worker, name="telegram-uploader", daemon=True
+        )
 
         if self.config.enabled:
             self._thread.start()
@@ -29,7 +31,10 @@ class TelegramUploader:
 
     def enqueue(self, file_path: Path) -> None:
         if not self.config.enabled:
-            logging.info("Skipping Telegram upload for %s because Telegram is not configured.", file_path)
+            logging.info(
+                "Skipping Telegram upload for %s because Telegram is not configured.",
+                file_path,
+            )
             return
 
         self._queue.put(file_path)

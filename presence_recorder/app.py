@@ -33,7 +33,9 @@ class ActivityRecorderApp:
                 frame = self.camera.read()
                 now = time.monotonic()
                 detections = self.detector.detect(frame)
-                should_stop_recording = self._update_recording_state(now, bool(detections), frame)
+                should_stop_recording = self._update_recording_state(
+                    now, bool(detections), frame
+                )
 
                 display_frame = frame.copy()
                 draw_overlay(
@@ -73,7 +75,9 @@ class ActivityRecorderApp:
         self.uploader.close()
         logging.info("Shutdown complete.")
 
-    def _update_recording_state(self, now: float, activity_detected: bool, frame) -> bool:
+    def _update_recording_state(
+        self, now: float, activity_detected: bool, frame
+    ) -> bool:
         should_stop_recording = False
 
         if activity_detected:
@@ -83,9 +87,14 @@ class ActivityRecorderApp:
                 if self.state.activity_started_at is None:
                     self.state.activity_started_at = now
 
-                if now - self.state.activity_started_at >= self.config.recording.trigger_seconds:
+                if (
+                    now - self.state.activity_started_at
+                    >= self.config.recording.trigger_seconds
+                ):
                     try:
-                        output_path = self.recorder.start(frame.shape, self.camera.get_fps())
+                        output_path = self.recorder.start(
+                            frame.shape, self.camera.get_fps()
+                        )
                     except Exception as exc:
                         logging.error("Failed to start recording: %s", exc)
                         self.state.activity_started_at = now
@@ -98,7 +107,10 @@ class ActivityRecorderApp:
             if self.recorder.is_recording:
                 if self.state.inactivity_started_at is None:
                     self.state.inactivity_started_at = now
-                elif now - self.state.inactivity_started_at >= self.config.recording.stop_seconds:
+                elif (
+                    now - self.state.inactivity_started_at
+                    >= self.config.recording.stop_seconds
+                ):
                     should_stop_recording = True
             else:
                 self.state.activity_started_at = None

@@ -55,7 +55,9 @@ class VideoRecorder:
                 return output_path
             writer.release()
 
-        raise RuntimeError("Failed to create a video writer with MP4-compatible codecs (mp4v, avc1).")
+        raise RuntimeError(
+            "Failed to create a video writer with MP4-compatible codecs (mp4v, avc1)."
+        )
 
     def write(self, frame) -> None:
         if self._writer is not None:
