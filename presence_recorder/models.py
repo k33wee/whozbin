@@ -21,3 +21,5 @@ class RecorderState:
     inactivity_started_at: Optional[float] = None
     recording_started_at: Optional[float] = None
     output_path: Optional[Path] = None
+    manual_recording_active: bool = False
+    segment_started_at: Optional[float] = None

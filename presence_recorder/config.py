@@ -22,7 +22,7 @@ CAMERA_INDEX = 0
 OUTPUT_DIR = Path("recordings")
 WINDOW_NAME = "Whozbin Activity Recorder"
 
-PRESENCE_TRIGGER_SECONDS = 5.0
+PRESENCE_TRIGGER_SECONDS = 2.0
 ABSENCE_STOP_SECONDS = 5.0
 
 CAMERA_WIDTH = 1280
@@ -55,6 +55,10 @@ PERSON_LABELS = ("person",)
 
 TELEGRAM_UPLOAD_TIMEOUT = (10, 300)
 TELEGRAM_MAX_RETRIES = 3
+
+# New features
+MANUAL_RECORDING_MODE = False  # When True, recording only starts/stops with keybind ('r' key). Set to True to override automatic detection-based recording.
+VIDEO_SEGMENT_DURATION_SECONDS = 15.0  # Split videos into segments of this duration
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +95,8 @@ class RecordingConfig:
     trigger_seconds: float
     stop_seconds: float
     default_fps: float
+    manual_mode: bool
+    segment_duration_seconds: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +158,8 @@ def build_config() -> AppConfig:
             trigger_seconds=PRESENCE_TRIGGER_SECONDS,
             stop_seconds=ABSENCE_STOP_SECONDS,
             default_fps=DEFAULT_RECORDING_FPS,
+            manual_mode=MANUAL_RECORDING_MODE,
+            segment_duration_seconds=VIDEO_SEGMENT_DURATION_SECONDS,
         ),
         detector=DetectorConfig(
             backend=DETECTOR_BACKEND.strip().lower(),

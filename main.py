@@ -23,8 +23,9 @@ from presence_recorder.logging_utils import configure_logging
 
 
 def main() -> None:
-    configure_logging()
-    app = ActivityRecorderApp(build_config())
+    config = build_config()
+    configure_logging(config.telegram)
+    app = ActivityRecorderApp(config)
     app.run()
 
 

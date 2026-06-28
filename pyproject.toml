@@ -10,6 +10,11 @@ dependencies = [
     "requests>=2.34.2",
 ]
 
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
 [project.optional-dependencies]
 huggingface = [
     "pillow",

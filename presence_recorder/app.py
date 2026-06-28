@@ -22,17 +22,30 @@ class ActivityRecorderApp:
         self.detector = create_detector(config.detector)
         self.recorder = VideoRecorder(config.recording)
         self.uploader = TelegramUploader(config.telegram)
+        self._manual_mode = config.recording.manual_mode
 
     def run(self) -> None:
         self.camera.open()
         logging.info("Using detector backend: %s", self.detector.backend_name)
-        logging.info("Press 'q' in the video window to exit safely.")
+        if self._manual_mode:
+            logging.info("Manual recording mode enabled. Press 'r' to toggle recording, 'q' to exit.")
+        else:
+            logging.info("Automatic recording mode. Press 'q' in the video window to exit safely.")
 
         try:
             while True:
                 frame = self.camera.read()
                 now = time.monotonic()
                 detections = self.detector.detect(frame)
+
+                # Check for segment rotation (15-second splits)
+                if self.recorder.is_recording and self.recorder.should_rotate_segment(now):
+                    completed_path = self.recorder.rotate_segment(frame.shape, self.camera.get_fps())
+                    if completed_path:
+                        self.uploader.enqueue(completed_path)
+                    # Update segment start time in state for overlay display
+                    self.state.segment_started_at = self.recorder.segment_start_time
+
                 should_stop_recording = self._update_recording_state(
                     now, bool(detections), frame
                 )
@@ -54,9 +67,12 @@ class ActivityRecorderApp:
                     self._stop_recording()
 
                 cv2.imshow(self.config.display.window_name, display_frame)
-                if cv2.waitKey(1) & 0xFF == ord("q"):
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord("q"):
                     logging.info("Exit requested by user.")
                     break
+                elif key == ord("r") and self._manual_mode:
+                    self._toggle_manual_recording(frame)
 
         except KeyboardInterrupt:
             logging.info("Interrupted by user.")
@@ -74,12 +90,48 @@ class ActivityRecorderApp:
         cv2.destroyAllWindows()
         self.uploader.close()
         logging.info("Shutdown complete.")
+        # Close all logging handlers (including Telegram log handler)
+        logging.shutdown()
+
+    def _toggle_manual_recording(self, frame) -> None:
+        """Toggle recording on/off in manual mode."""
+        if self.recorder.is_recording:
+            self._stop_recording()
+            logging.info("Manual recording stopped by user.")
+        else:
+            try:
+                output_path = self.recorder.start(frame.shape, self.camera.get_fps())
+            except Exception as exc:
+                logging.error("Failed to start manual recording: %s", exc)
+            else:
+                now = time.monotonic()
+                self.state.output_path = output_path
+                self.state.recording_started_at = now
+                self.state.segment_started_at = self.recorder.segment_start_time
+                self.state.manual_recording_active = True
+                logging.info("Manual recording started by user.")
 
     def _update_recording_state(
         self, now: float, activity_detected: bool, frame
     ) -> bool:
         should_stop_recording = False
 
+        # In manual mode, automatic detection-based recording is disabled
+        if self._manual_mode:
+            # Still track activity for overlay display, but don't auto-start/stop
+            if activity_detected:
+                self.state.inactivity_started_at = None
+                if self.state.activity_started_at is None:
+                    self.state.activity_started_at = now
+            else:
+                if self.recorder.is_recording:
+                    if self.state.inactivity_started_at is None:
+                        self.state.inactivity_started_at = now
+                else:
+                    self.state.activity_started_at = None
+            return False
+
+        # Automatic mode - original logic
         if activity_detected:
             self.state.inactivity_started_at = None
 
@@ -101,6 +153,7 @@ class ActivityRecorderApp:
                     else:
                         self.state.output_path = output_path
                         self.state.recording_started_at = now
+                        self.state.segment_started_at = self.recorder.segment_start_time
             else:
                 self.state.activity_started_at = now
         else:
@@ -122,7 +175,9 @@ class ActivityRecorderApp:
         self.state.activity_started_at = None
         self.state.inactivity_started_at = None
         self.state.recording_started_at = None
+        self.state.segment_started_at = None
         self.state.output_path = None
+        self.state.manual_recording_active = False
 
         if completed_path is not None:
             logging.info("Stopped recording. Saved file: %s", completed_path)

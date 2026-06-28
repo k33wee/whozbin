@@ -33,14 +33,21 @@ def draw_overlay(
             2,
         )
 
+    mode = "MANUAL" if recording_config.manual_mode else "AUTO"
     lines = [
-        f"Recording: {'YES' if recording_enabled else 'NO'}",
+        f"Recording: {'YES' if recording_enabled else 'NO'}  [{mode}]",
         f"Detected regions: {len(detections)}",
     ]
 
     if recording_enabled:
         if state.recording_started_at is not None:
-            lines.append(f"Recording duration: {now - state.recording_started_at:.1f}s")
+            total_duration = now - state.recording_started_at
+            lines.append(f"Recording duration: {total_duration:.1f}s")
+        # Show current segment duration
+        if state.segment_started_at is not None:
+            segment_duration = now - state.segment_started_at
+            remaining = max(0.0, recording_config.segment_duration_seconds - segment_duration)
+            lines.append(f"Segment: {segment_duration:.1f}s (next in {remaining:.1f}s)")
         if state.inactivity_started_at is not None:
             remaining = max(
                 0.0, recording_config.stop_seconds - (now - state.inactivity_started_at)
@@ -48,6 +55,8 @@ def draw_overlay(
             lines.append(f"Stop in: {remaining:.1f}s if no activity returns")
         else:
             lines.append("Stop timer: idle")
+        if state.manual_recording_active:
+            lines.append("Mode: MANUAL (press 'r' to stop)")
     else:
         if state.activity_started_at is not None:
             remaining = max(
@@ -57,6 +66,8 @@ def draw_overlay(
             lines.append(f"Record in: {remaining:.1f}s if activity continues")
         else:
             lines.append("Record timer: waiting for activity")
+        if recording_config.manual_mode:
+            lines.append("Mode: MANUAL (press 'r' to start)")
 
     y = 30
     for line in lines:
