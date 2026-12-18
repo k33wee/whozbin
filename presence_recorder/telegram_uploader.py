@@ -17,10 +17,14 @@ class TelegramUploader:
 
     def __init__(self, config: TelegramConfig) -> None:
         self.config = config
+        self.uploads_enabled = True  # runtime switch used by the dashboard
         self._queue: queue.Queue[Optional[Path]] = queue.Queue()
         self._thread = threading.Thread(
             target=self._worker, name="telegram-uploader", daemon=True
         )
+        self._lock = threading.Lock()
+        self.uploaded: list[Path] = []
+        self.failed: list[Path] = []
 
         if self.config.enabled:
             self._thread.start()
@@ -29,12 +33,25 @@ class TelegramUploader:
                 "Telegram upload is disabled because TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not configured."
             )
 
+    @property
+    def enabled(self) -> bool:
+        """Uploads happen only when Telegram is configured and not switched off."""
+        return self.config.enabled and self.uploads_enabled
+
+    @property
+    def pending(self) -> int:
+        """Number of files waiting in the upload queue."""
+        return self._queue.qsize()
+
     def enqueue(self, file_path: Path) -> None:
         if not self.config.enabled:
             logging.info(
                 "Skipping Telegram upload for %s because Telegram is not configured.",
                 file_path,
             )
+            return
+        if not self.uploads_enabled:
+            logging.info("Telegram uploads are paused; keeping %s locally only.", file_path)
             return
 
         self._queue.put(file_path)
@@ -58,20 +75,25 @@ class TelegramUploader:
                     if file_path is None:
                         return
 
-                    self._upload_with_retries(session, file_path)
+                    if self._upload_with_retries(session, file_path):
+                        with self._lock:
+                            self.uploaded.append(file_path)
+                    else:
+                        with self._lock:
+                            self.failed.append(file_path)
                 finally:
                     self._queue.task_done()
         finally:
             session.close()
 
-    def _upload_with_retries(self, session: requests.Session, file_path: Path) -> None:
+    def _upload_with_retries(self, session: requests.Session, file_path: Path) -> bool:
         last_error: Optional[Exception] = None
 
         for attempt in range(1, self.config.max_retries + 1):
             try:
                 self._upload_once(session, file_path)
                 logging.info("Successfully uploaded %s to Telegram.", file_path)
-                return
+                return True
             except Exception as exc:
                 last_error = exc
                 logging.warning(
@@ -90,6 +112,7 @@ class TelegramUploader:
             self.config.max_retries,
             last_error,
         )
+        return False
 
     def _upload_once(self, session: requests.Session, file_path: Path) -> None:
         if not file_path.exists():

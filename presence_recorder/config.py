@@ -6,8 +6,16 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from presence_recorder.settings import (
+    Settings,
+    setting_to_source,
+    source_to_setting,
+)
+
 # Load environment variables from .env file
 load_dotenv()
+
+DETECTOR_BACKENDS = ("motion", "hog", "huggingface")
 
 # -----------------------------------------------------------------------------
 # User configuration
@@ -56,9 +64,16 @@ PERSON_LABELS = ("person",)
 TELEGRAM_UPLOAD_TIMEOUT = (10, 300)
 TELEGRAM_MAX_RETRIES = 3
 
+# Camera source is configured through the TUI / settings file ("iPad" selects the
+# Continuity Camera by name, a number selects an OpenCV index, a URL opens a stream).
+CAMERA_RESOLUTIONS = ((1920, 1080), (1280, 720), (960, 540), (640, 480))
+
 # New features
 MANUAL_RECORDING_MODE = False  # When True, recording only starts/stops with keybind ('r' key). Set to True to override automatic detection-based recording.
 VIDEO_SEGMENT_DURATION_SECONDS = 15.0  # Split videos into segments of this duration
+
+TELEGRAM_UPLOADS_ENABLED = True
+PREVIEW_ENABLED = True  # Draw the overlay / live preview in the dashboard
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +82,7 @@ class TelegramConfig:
     chat_id: str
     upload_timeout: tuple[int, int]
     max_retries: int
+    uploads_enabled: bool = True  # runtime switch driven by the dashboard
 
     @property
     def enabled(self) -> bool:
@@ -87,6 +103,9 @@ class CameraConfig:
     height: int
     fps: float
     reconnect_delay_seconds: float
+    source: str | int | None = None  # None -> use index
+    fallback: str | int | None = None  # used when a named source is unavailable
+    preview_enabled: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,31 +157,42 @@ class AppConfig:
     display: DisplayConfig
 
 
-def build_config() -> AppConfig:
+def build_config(settings: Settings | None = None) -> AppConfig:
+    """Build the app config from module defaults, optionally overridden by ``settings``."""
+    settings = settings or Settings()
+    source: str | int | None = setting_to_source(settings.camera_source)
+    fallback_source: str | int | None = None
+    if source is not None:
+        fallback_source = CAMERA_INDEX if settings.camera_fallback else None
+
     return AppConfig(
         telegram=TelegramConfig(
             bot_token=TELEGRAM_BOT_TOKEN.strip(),
             chat_id=TELEGRAM_CHAT_ID.strip(),
             upload_timeout=TELEGRAM_UPLOAD_TIMEOUT,
             max_retries=TELEGRAM_MAX_RETRIES,
+            uploads_enabled=settings.telegram_uploads and TELEGRAM_UPLOADS_ENABLED,
         ),
         camera=CameraConfig(
             index=CAMERA_INDEX,
-            width=CAMERA_WIDTH,
-            height=CAMERA_HEIGHT,
+            width=settings.camera_width or CAMERA_WIDTH,
+            height=settings.camera_height or CAMERA_HEIGHT,
             fps=DEFAULT_RECORDING_FPS,
             reconnect_delay_seconds=CAMERA_RECONNECT_DELAY_SECONDS,
+            source=source,
+            fallback=fallback_source,
+            preview_enabled=settings.preview_enabled,
         ),
         recording=RecordingConfig(
             output_dir=OUTPUT_DIR,
-            trigger_seconds=PRESENCE_TRIGGER_SECONDS,
-            stop_seconds=ABSENCE_STOP_SECONDS,
+            trigger_seconds=settings.trigger_seconds,
+            stop_seconds=settings.stop_seconds,
             default_fps=DEFAULT_RECORDING_FPS,
-            manual_mode=MANUAL_RECORDING_MODE,
-            segment_duration_seconds=VIDEO_SEGMENT_DURATION_SECONDS,
+            manual_mode=settings.manual_mode,
+            segment_duration_seconds=settings.segment_seconds,
         ),
         detector=DetectorConfig(
-            backend=DETECTOR_BACKEND.strip().lower(),
+            backend=(settings.detector_backend or DETECTOR_BACKEND).strip().lower(),
             resize_width=DETECTION_RESIZE_WIDTH,
             min_confidence=MIN_DETECTION_CONFIDENCE,
             min_detection_height=MIN_DETECTION_HEIGHT,
@@ -185,4 +215,21 @@ def build_config() -> AppConfig:
             person_labels=tuple(label.lower() for label in PERSON_LABELS),
         ),
         display=DisplayConfig(window_name=WINDOW_NAME),
+    )
+
+
+def config_to_settings(config: AppConfig) -> Settings:
+    """Derive the persistent settings represented by an :class:`AppConfig`."""
+    return Settings(
+        camera_source=source_to_setting(config.camera.source),
+        camera_fallback=config.camera.fallback is not None,
+        camera_width=config.camera.width,
+        camera_height=config.camera.height,
+        detector_backend=config.detector.backend,
+        manual_mode=config.recording.manual_mode,
+        trigger_seconds=config.recording.trigger_seconds,
+        stop_seconds=config.recording.stop_seconds,
+        segment_seconds=config.recording.segment_duration_seconds,
+        preview_enabled=config.camera.preview_enabled,
+        telegram_uploads=config.telegram.uploads_enabled,
     )

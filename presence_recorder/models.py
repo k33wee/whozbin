@@ -23,3 +23,5 @@ class RecorderState:
     output_path: Optional[Path] = None
     manual_recording_active: bool = False
     segment_started_at: Optional[float] = None
+    activity_detected: bool = False
+    detection_count: int = 0
