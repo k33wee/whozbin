@@ -48,7 +48,9 @@ def draw_overlay(
             segment_duration = now - state.segment_started_at
             remaining = max(0.0, recording_config.segment_duration_seconds - segment_duration)
             lines.append(f"Segment: {segment_duration:.1f}s (next in {remaining:.1f}s)")
-        if state.inactivity_started_at is not None:
+        if state.clip_until is not None:
+            lines.append(f"On-demand clip: {max(0.0, state.clip_until - now):.1f}s left")
+        elif state.inactivity_started_at is not None:
             remaining = max(
                 0.0, recording_config.stop_seconds - (now - state.inactivity_started_at)
             )

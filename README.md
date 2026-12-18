@@ -62,6 +62,18 @@ Telegram. `s` writes the settings file; delete it to go back to the defaults.
   the screen (`uv run whozbin --camera "http://<ip>:4747/video"`, or Settings → Stream URL).
   Reserve the iPad's IP on the router so the URL doesn't change.
 
+## Telegram bot
+
+The same bot answers commands in the chat (message it directly, not the channel):
+
+| `/clip 20` | record 20 s now, no motion needed (default 15, max 60) |
+| --- | --- |
+| `/status` | what the recorder is doing |
+| `/stop` | stop the current recording |
+
+Recordings are sent as 15 s segments as they finish. Only the Telegram user IDs listed in
+`TELEGRAM_ALLOWED_USERS` (`.env`) can command it: send `/start` to the bot to see your ID.
+
 ## Detectors
 
 `motion` is the default and the most reliable for a static camera: it records on any

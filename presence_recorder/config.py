@@ -22,6 +22,11 @@ DETECTOR_BACKENDS = ("motion", "hog", "huggingface")
 # -----------------------------------------------------------------------------
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+# Telegram user IDs allowed to send commands to the bot (/clip, /status), comma separated.
+# An empty list means nobody can record: /start replies with the caller's ID.
+TELEGRAM_ALLOWED_USERS = os.getenv("TELEGRAM_ALLOWED_USERS", "")
+TELEGRAM_BOT_ENABLED = True  # Command bot (/clip N seconds on demand)
+MAX_CLIP_SECONDS = 60
 
 DETECTOR_BACKEND = "motion"  # Options: "motion", "hog", "huggingface"
 HUGGINGFACE_MODEL_NAME = "hustvl/yolos-tiny"
@@ -83,6 +88,8 @@ class TelegramConfig:
     upload_timeout: tuple[int, int]
     max_retries: int
     uploads_enabled: bool = True  # runtime switch driven by the dashboard
+    allowed_users: tuple[int, ...] = ()  # Telegram user IDs allowed to command the bot
+    bot_enabled: bool = True
 
     @property
     def enabled(self) -> bool:
@@ -172,6 +179,8 @@ def build_config(settings: Settings | None = None) -> AppConfig:
             upload_timeout=TELEGRAM_UPLOAD_TIMEOUT,
             max_retries=TELEGRAM_MAX_RETRIES,
             uploads_enabled=settings.telegram_uploads and TELEGRAM_UPLOADS_ENABLED,
+            allowed_users=parse_user_ids(TELEGRAM_ALLOWED_USERS),
+            bot_enabled=TELEGRAM_BOT_ENABLED,
         ),
         camera=CameraConfig(
             index=CAMERA_INDEX,
@@ -216,6 +225,17 @@ def build_config(settings: Settings | None = None) -> AppConfig:
         ),
         display=DisplayConfig(window_name=WINDOW_NAME),
     )
+
+
+def parse_user_ids(raw: str) -> tuple[int, ...]:
+    """Parse ``"123, 456"`` into user IDs, ignoring anything that is not an integer."""
+    ids = []
+    for part in raw.split(","):
+        try:
+            ids.append(int(part.strip()))
+        except ValueError:
+            continue
+    return tuple(ids)
 
 
 def config_to_settings(config: AppConfig) -> Settings:

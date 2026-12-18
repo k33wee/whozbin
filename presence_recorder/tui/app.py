@@ -458,8 +458,11 @@ class WhozbinDashboard(App):
             parts = [f" ●  REC  {format_duration(now - (s.recording_started_at or now))}"]
             if s.segment_started_at is not None:
                 parts.append(f"segment {now - s.segment_started_at:.1f}/{s.segment_seconds:g}s")
-            stop_in = remaining(s.inactivity_started_at, now, s.stop_seconds)
-            parts.append(f"stops in {stop_in}" if stop_in else "stop timer idle")
+            if s.clip_seconds_remaining is not None:
+                parts.append(f"on-demand clip {s.clip_seconds_remaining:.0f}s left")
+            else:
+                stop_in = remaining(s.inactivity_started_at, now, s.stop_seconds)
+                parts.append(f"stops in {stop_in}" if stop_in else "stop timer idle")
             if s.manual_recording_active:
                 parts.append("started by hand")
             widget.update(Text("   ".join(parts), style="bold white on red"))

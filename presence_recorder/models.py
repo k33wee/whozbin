@@ -23,5 +23,6 @@ class RecorderState:
     output_path: Optional[Path] = None
     manual_recording_active: bool = False
     segment_started_at: Optional[float] = None
+    clip_until: Optional[float] = None  # deadline of an on-demand clip
     activity_detected: bool = False
     detection_count: int = 0

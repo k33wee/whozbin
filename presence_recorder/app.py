@@ -12,12 +12,13 @@ from typing import Callable, Optional, Protocol
 import cv2
 
 from presence_recorder.camera import CameraManager
-from presence_recorder.config import DETECTOR_BACKENDS, AppConfig
+from presence_recorder.config import DETECTOR_BACKENDS, MAX_CLIP_SECONDS, AppConfig
 from presence_recorder.detectors.factory import create_detector
 from presence_recorder.models import RecorderState
 from presence_recorder.overlay import draw_overlay
 from presence_recorder.recorder import VideoRecorder
 from presence_recorder.settings import Settings, setting_to_source
+from presence_recorder.telegram_bot import TelegramBot
 from presence_recorder.telegram_uploader import TelegramUploader
 
 Command = Callable[["ActivityRecorderApp"], None]
@@ -95,6 +96,7 @@ class StatusSnapshot:
     preview_enabled: bool
     uptime_seconds: float
     frames_processed: int
+    clip_seconds_remaining: float | None
 
 
 class ActivityRecorderApp:
@@ -115,6 +117,7 @@ class ActivityRecorderApp:
         self._recording_config = config.recording
         self.recorder = VideoRecorder(config.recording)
         self.uploader = TelegramUploader(config.telegram)
+        self.bot = TelegramBot(config.telegram, self)
         self.frontend: RecorderFrontend = frontend or OpenCVFrontend(
             config.display.window_name
         )
@@ -130,6 +133,13 @@ class ActivityRecorderApp:
         self._frames_processed = 0
         self._started_at: Optional[float] = None
         self._commands: queue.Queue[Command] = queue.Queue()
+        # Messages for Telegram users, produced on the loop thread (e.g. "clip finished").
+        self.notifications: queue.Queue[tuple[str, int | None]] = queue.Queue()
+        self._clip_until: Optional[float] = None
+        self._clip_started_at: Optional[float] = None
+        self._clip_total = 0.0
+        self._clip_segments = 0
+        self._clip_reply_to: Optional[int] = None
         self._stop_requested = threading.Event()
         self._lock = threading.Lock()
 
@@ -142,6 +152,25 @@ class ActivityRecorderApp:
 
     def request_stop(self) -> None:
         self._stop_requested.set()
+
+    def call(self, command: Callable[[ActivityRecorderApp], object], timeout: float = 5.0):
+        """Run ``command(app)`` on the loop thread and wait for its result.
+
+        Returns ``None`` if the loop did not get to it within ``timeout``.
+        """
+        done = threading.Event()
+        box: dict[str, object] = {}
+
+        def wrapped(engine: ActivityRecorderApp) -> None:
+            box["result"] = command(engine)
+            done.set()
+
+        self.submit(wrapped)
+        return box.get("result") if done.wait(timeout) else None
+
+    @property
+    def clip_active(self) -> bool:
+        return self._clip_until is not None
 
     @property
     def running(self) -> bool:
@@ -203,6 +232,11 @@ class ActivityRecorderApp:
                 preview_enabled=self._preview_enabled,
                 uptime_seconds=0.0 if self._started_at is None else time.monotonic() - self._started_at,
                 frames_processed=self._frames_processed,
+                clip_seconds_remaining=(
+                    None
+                    if self._clip_until is None
+                    else max(0.0, self._clip_until - time.monotonic())
+                ),
             )
 
     def _processing_fps(self) -> float:
@@ -217,6 +251,7 @@ class ActivityRecorderApp:
     def run(self) -> None:
         self._started_at = time.monotonic()
         self._stop_requested.clear()
+        self.bot.start()
         logging.info("Using detector backend: %s", self.detector.backend_name)
         logging.info(
             "Manual recording mode. Press 'r' to toggle recording, 'q' to exit."
@@ -267,9 +302,14 @@ class ActivityRecorderApp:
                 completed_path = self.recorder.rotate_segment(frame.shape, self.camera.get_fps())
                 if completed_path:
                     self.uploader.enqueue(completed_path)
+                self._clip_segments += 1
                 self.state.segment_started_at = self.recorder.segment_start_time
 
-        if not self._paused:
+        if self.clip_active and now >= self._clip_until:
+            # An on-demand clip owns the recording: it ends exactly when its time is up.
+            should_stop_recording = True
+
+        if not self._paused and not self.clip_active:
             should_stop_recording = should_stop_recording or self._update_recording_state(
                 now, bool(detections), frame
             )
@@ -351,6 +391,7 @@ class ActivityRecorderApp:
 
         self.camera.release()
         self.frontend.close()
+        self.bot.stop()
         self.uploader.close()
         self._stop_requested.set()
         logging.info("Shutdown complete.")
@@ -485,6 +526,84 @@ class ActivityRecorderApp:
         self._preview_enabled = bool(enabled)
 
     # ------------------------------------------------------------------
+    # On-demand clips (Telegram bot)
+    # ------------------------------------------------------------------
+    def record_clip(self, seconds, reply_to: int | None = None) -> str:
+        """Record for ``seconds`` (1..MAX_CLIP_SECONDS) whatever the detector sees.
+
+        Returns a short message for the user who asked. Call from other threads via
+        :meth:`call`.
+        """
+        if self._paused:
+            return "Recording is paused on the Mac: resume it first (p in the dashboard)."
+        if self._camera_error:
+            return f"No camera signal on the Mac: {self._camera_error.splitlines()[0]}"
+
+        try:
+            duration = int(float(str(seconds).strip()))
+        except ValueError:
+            return "Usage: /clip [seconds], e.g. /clip 20 (1 to 60 seconds)."
+        duration = max(1, min(MAX_CLIP_SECONDS, duration))
+
+        already_recording = self.recorder.is_recording
+        if not already_recording and self.start_recording() is None:
+            return "No camera frame available yet, try again in a moment."
+
+        now = time.monotonic()
+        self._clip_started_at = now
+        self._clip_until = now + duration
+        self._clip_total = float(duration)
+        self._clip_segments = 0
+        self._clip_reply_to = reply_to
+        self.state.clip_until = self._clip_until
+        prefix = "Already recording: it will now stop" if already_recording else "Recording"
+        logging.info("On-demand clip of %ss requested.", duration)
+        return f"{prefix} after {duration}s. Clips are sent as they are completed."
+
+    def cancel_clip(self) -> None:
+        """Drop the clip deadline; the automatic rules take over again."""
+        self._clip_until = None
+        self.state.clip_until = None
+
+    def status_text(self) -> str:
+        """Short human readable status for chat replies."""
+        s = self.snapshot()
+        if s.camera_error:
+            state = f"camera unavailable ({self._camera_error.splitlines()[0]})"
+        elif s.paused:
+            state = "paused"
+        elif s.recording:
+            left = f", {s.clip_seconds_remaining:.0f}s left" if s.clip_seconds_remaining is not None else ""
+            state = f"recording for {int(time.monotonic() - s.recording_started_at)}s{left}"
+        elif s.activity_started_at is not None and not s.manual_mode:
+            state = "activity detected, about to record"
+        else:
+            state = "idle, watching for activity"
+        clip = f"{s.clip_seconds_remaining:.0f}s" if s.clip_seconds_remaining is not None else "-"
+        return (
+            f"whozbin is {state}.\n"
+            f"Camera: {s.camera_label} · {s.frame_shape[1]}×{s.frame_shape[0]} @ {s.processing_fps:.0f} fps\n"
+            f"Detector: {s.detector_backend} · mode: {'manual' if s.manual_mode else 'auto'} · "
+            f"trigger {s.trigger_seconds:g}s / stop {s.stop_seconds:g}s\n"
+            f"Telegram uploads: {'on' if s.telegram_uploads else 'off'}, "
+            f"{s.telegram_pending} queued / {s.telegram_uploaded} sent / {s.telegram_failed} failed\n"
+            f"On-demand clip: {clip}"
+        )
+
+    def _finish_clip(self, completed_path) -> None:
+        if not self.clip_active:
+            return
+        segments = self._clip_segments + (1 if completed_path is not None else 0)
+        how = "sent to Telegram" if self.uploader.enabled else "kept on the Mac"
+        self._clip_until = None
+        self._clip_started_at = None
+        self.state.clip_until = None
+        self.notifications.put(
+            (f"Clip finished: {segments} segment(s) {how}.", self._clip_reply_to)
+        )
+
+    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Settings round-trip
     # ------------------------------------------------------------------
     def current_settings(self) -> Settings:
@@ -616,6 +735,8 @@ class ActivityRecorderApp:
         if completed_path is not None:
             logging.info("Stopped recording. Saved file: %s", completed_path)
             self.uploader.enqueue(completed_path)
+
+        self._finish_clip(completed_path)
 
 
 HumanPresenceRecorderApp = ActivityRecorderApp
