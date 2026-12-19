@@ -120,6 +120,9 @@ class TelegramUploader:
 
         url = f"https://api.telegram.org/bot{self.config.bot_token}/sendVideo"
         caption = f"Activity recording: {file_path.name}"
+        if file_path.parent.name != "recordings":
+            # Clips of a named camera live in recordings/<camera>/.
+            caption = f"[{file_path.parent.name}] {caption}"
 
         with file_path.open("rb") as video_file:
             response = session.post(

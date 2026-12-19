@@ -22,10 +22,10 @@ DEFAULT_CLIP_SECONDS = 15
 
 HELP = (
     "whozbin commands:\n"
-    "/clip [seconds] - record now, no motion needed (default "
-    f"{DEFAULT_CLIP_SECONDS}s, max {MAX_CLIP_SECONDS}s)\n"
-    "/status - what the recorder is doing\n"
-    "/stop - stop the current recording\n"
+    "/clip [camera] [seconds] - record now, no motion needed; without a camera, from "
+    f"every camera (default {DEFAULT_CLIP_SECONDS}s, max {MAX_CLIP_SECONDS}s)\n"
+    "/status - what every camera is doing\n"
+    "/stop - stop the current recordings\n"
     "/help - this message"
 )
 
@@ -42,6 +42,30 @@ def parse_clip_seconds(text: str) -> int | str:
     if seconds < 1:
         return "At least 1 second, please."
     return int(min(MAX_CLIP_SECONDS, seconds))
+
+
+def _is_number(word: str) -> bool:
+    try:
+        float(word)
+    except ValueError:
+        return False
+    return True
+
+
+def parse_clip_request(text: str) -> tuple[str | None, int | str]:
+    """Split ``/clip [camera] [seconds]`` into the camera name (or ``None``) and seconds.
+
+    A trailing number is the duration (``/clip salotto 20``, ``/clip 20``); anything else
+    names a camera and the default duration is used (``/clip salotto``). A bad duration
+    comes back as an error string in place of the seconds.
+    """
+    words = text.split()[1:]
+    if not words:
+        return None, DEFAULT_CLIP_SECONDS
+    if _is_number(words[-1]):
+        seconds = parse_clip_seconds(f"/clip {words[-1]}")
+        return " ".join(words[:-1]) or None, seconds
+    return " ".join(words), DEFAULT_CLIP_SECONDS
 
 
 class TelegramBot:
@@ -153,10 +177,15 @@ class TelegramBot:
             )
 
         if command == "/clip":
-            seconds = parse_clip_seconds(text)
+            camera, seconds = parse_clip_request(text)
             if isinstance(seconds, str):
                 return seconds
-            result = self.engine.call(lambda e: e.record_clip(seconds, reply_to=user_id))
+            ask = (
+                (lambda e: e.record_clip(seconds, reply_to=user_id))
+                if camera is None
+                else (lambda e: e.record_clip(seconds, reply_to=user_id, camera=camera))
+            )
+            result = self.engine.call(ask)
             return result or "The recorder did not answer, try again."
 
         if command == "/status":

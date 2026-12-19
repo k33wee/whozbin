@@ -7,7 +7,7 @@ import time
 from unittest.mock import MagicMock
 
 import numpy as np
-from textual.widgets import Input, Select, TabbedContent
+from textual.widgets import Button, Input, Select, Static, TabbedContent
 
 from presence_recorder.app import ActivityRecorderApp
 from presence_recorder.config import build_config
@@ -230,3 +230,105 @@ def test_r_key_toggles_a_real_recording(tmp_path):
 
     run(drive(engine, tmp_path / "s.json", act))
     assert list(tmp_path.glob("*.mp4"))
+
+
+# ---------------------------------------------------------------- multi-camera
+from presence_recorder.hub import CameraChannel, RecorderHub  # noqa: E402
+
+
+def make_multi(tmp_path, names=("salotto", "cucina")):
+    """A hub over two fake cameras; returns (hub, engines)."""
+    engines = []
+    for position, name in enumerate(names):
+        engine = make_engine(tmp_path / name)
+        engine.camera.source = position
+        engine.label = name
+        engines.append(engine)
+    hub = RecorderHub(
+        [CameraChannel(name, engine) for name, engine in zip(names, engines)],
+        owns_services=False,
+    )
+    return hub, engines
+
+
+def test_every_camera_is_listed_and_c_shows_the_next_one(tmp_path):
+    hub, engines = make_multi(tmp_path)
+
+    async def look(pilot, app):
+        await pilot.pause(0.5)
+        cams = app.query_one("#cams", Static)
+        assert cams.display is True
+        assert "salotto" in text(cams) and "cucina" in text(cams)
+        assert hub.active.name == "salotto"
+        await pilot.press("c")
+        await pilot.pause(0.3)
+        assert hub.active.name == "cucina"
+        assert "▶ cucina" in text(cams)
+
+    run(drive(hub, tmp_path / "s.json", look))
+    assert len(hub.channels) == 2  # `c` never switches the device of a listed camera
+
+
+def test_r_records_only_the_camera_shown(tmp_path):
+    hub, engines = make_multi(tmp_path)
+
+    async def act(pilot, app):
+        await pilot.press("c")  # show cucina
+        await pilot.pause(0.3)
+        await pilot.press("r")
+        await pilot.pause(0.8)
+        assert engines[1].snapshot().recording is True
+        assert engines[0].snapshot().recording is False
+        assert "cucina" in text(app.query_one("#status")) or "REC" in text(app.query_one("#status"))
+        await pilot.press("r")
+
+    run(drive(hub, tmp_path / "s.json", act))
+    assert list((tmp_path / "cucina").glob("*.mp4"))
+    assert not list((tmp_path / "salotto").glob("*.mp4"))
+
+
+def test_slot_select_and_name_box_edit_the_shown_camera(tmp_path):
+    hub, engines = make_multi(tmp_path)
+
+    async def act(pilot, app):
+        await pilot.press("2")  # compose the settings tab
+        await pilot.pause(0.6)
+        slot = app.query_one("#sel_slot", Select)
+        assert [value for _, value in app.slot_options()] == ["0", "1"]
+        slot.value = "1"
+        await pilot.pause(0.6)
+        assert hub.active.name == "cucina"
+        name = app.query_one("#in_name", Input)
+        assert name.value == "cucina"
+        name.value = "Cucina nuova"
+        name.focus()
+        await pilot.pause(0.2)
+        await pilot.press("enter")  # Input.Submitted renames the camera
+        await pilot.pause(0.4)
+        assert [c.name for c in hub.channels] == ["salotto", "Cucina nuova"]
+
+    run(drive(hub, tmp_path / "s.json", act))
+
+
+def test_add_camera_from_the_settings_tab(tmp_path):
+    hub, engines = make_multi(tmp_path, names=("salotto",))
+
+    async def act(pilot, app):
+        await pilot.press("2")
+        await pilot.pause(0.6)
+        app.query_one("#in_new_name", Input).value = "cucina"
+        app.query_one("#in_new_source", Input).value = "http://192.168.1.50:4747/video"
+        app.query_one("#btn_add", Button).press()
+        await pilot.pause(0.6)
+        assert [c.name for c in hub.channels] == ["salotto", "cucina"]
+        assert hub.is_alive(hub.channels[1])  # it starts recording right away
+        await pilot.press("s")
+        await pilot.pause(0.8)
+
+    run(drive(hub, tmp_path / "s.json", act))
+    saved = json.loads((tmp_path / "s.json").read_text())
+    assert [(c["name"], c["source"]) for c in saved["cameras"]] == [
+        ("salotto", "0"),
+        ("cucina", "http://192.168.1.50:4747/video"),
+    ]
+    assert saved["camera_source"] == "0"  # the single-camera key older versions read

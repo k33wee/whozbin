@@ -5,6 +5,9 @@
     uv run whozbin --list-cameras      show cameras, including Continuity Camera devices
     uv run whozbin --camera iPad       start on the iPad (falls back to the default camera)
 
+Up to MAX_CAMERAS cameras record at the same time, each in its own thread and folder
+(recordings/<camera>/); add them from Settings → Camera. `--camera` sets the first one.
+
 Settings come from `.env`, `presence_recorder/config.py` defaults and the settings file
 (`~/.config/whozbin/settings.json`, editable from the dashboard). CLI flags override them
 for the current session.
@@ -16,14 +19,18 @@ import argparse
 import logging
 import sys
 
-from presence_recorder.app import ActivityRecorderApp, NullFrontend, OpenCVFrontend
-from presence_recorder.config import CAMERA_RESOLUTIONS, DETECTOR_BACKENDS, build_config
+from presence_recorder.app import NullFrontend, OpenCVFrontend
+from presence_recorder.config import (
+    CAMERA_RESOLUTIONS,
+    DETECTOR_BACKENDS,
+    build_camera_setups,
+)
+from presence_recorder.hub import RecorderHub
 from presence_recorder.devices import list_cameras
 from presence_recorder.logging_utils import configure_logging
 from presence_recorder.settings import (
     default_settings_path,
     load_settings,
-    setting_to_source,
 )
 
 
@@ -47,7 +54,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--camera",
         metavar="SOURCE",
-        help="device name (e.g. iPad), index (e.g. 0) or stream URL; overrides the settings file",
+        help="device name (e.g. iPad), index (e.g. 0) or stream URL; the first camera for this session",
     )
     parser.add_argument(
         "--detector", choices=DETECTOR_BACKENDS, help="detector backend for this session"
@@ -57,6 +64,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--manual", action="store_true", help="start in manual recording mode")
     parser.add_argument("--auto", dest="manual", action="store_false", help="start in automatic mode")
+    parser.set_defaults(manual=None)  # unset: keep what the settings file says
     parser.add_argument("--trigger", type=float, metavar="SECONDS", help="activity time before recording")
     parser.add_argument("--stop", type=float, metavar="SECONDS", help="idle time before stopping")
     parser.add_argument("--segment", type=float, metavar="SECONDS", help="clip length before rotation")
@@ -104,7 +112,8 @@ def main(argv: list[str] | None = None) -> int | None:
     if args.resolution:
         width, height = (int(part) for part in args.resolution.split("x"))
         settings.camera_width, settings.camera_height = width, height
-    settings.manual_mode = args.manual
+    if args.manual is not None:
+        settings.manual_mode = args.manual
     if args.trigger is not None:
         settings.trigger_seconds = args.trigger
     if args.stop is not None:
@@ -114,22 +123,42 @@ def main(argv: list[str] | None = None) -> int | None:
     settings.telegram_uploads = not args.no_upload
     settings.preview_enabled = not args.no_preview
 
-    config = build_config(settings)
-    configure_logging(config.telegram)
-    source = setting_to_source(settings.camera_source)
-    logging.info(
-        "Camera source: %s", source if source is not None else f"default camera [{config.camera.index}]"
-    )
+    try:
+        setups = build_camera_setups(settings)
+    except ValueError as exc:
+        print(f"whozbin: {exc}", file=sys.stderr)
+        return 2
 
+    configure_logging(setups[0].config.telegram)
+    if len(setups) == 1:
+        setup = setups[0]
+        logging.info("Camera source: %s", describe_source(setup))
+    else:
+        logging.info(
+            "Cameras: %s", ", ".join(f"{s.name or '?'} = {describe_source(s)}" for s in setups)
+        )
+
+    def frontend_for(position: int, setup):
+        if args.window and position == 0:
+            return OpenCVFrontend(setup.config.display.window_name)
+        return NullFrontend()
+
+    hub = RecorderHub.build(setups, frontend_for)
     if args.window or args.headless:
-        frontend = NullFrontend() if args.headless else OpenCVFrontend(config.display.window_name)
-        ActivityRecorderApp(config, frontend).run()
+        hub.run()
         return None
 
     from presence_recorder.tui import run_dashboard
 
-    run_dashboard(ActivityRecorderApp(config), settings_path)
+    run_dashboard(hub, settings_path)
     return None
+
+
+def describe_source(setup) -> str:
+    camera = setup.config.camera
+    if camera.source is None:
+        return f"default camera [{camera.index}]"
+    return str(camera.source)
 
 
 if __name__ == "__main__":

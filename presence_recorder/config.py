@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from presence_recorder.settings import (
+    CameraSlot,
     Settings,
     setting_to_source,
     source_to_setting,
@@ -33,6 +35,8 @@ HUGGINGFACE_MODEL_NAME = "hustvl/yolos-tiny"
 
 CAMERA_INDEX = 0
 OUTPUT_DIR = Path("recordings")
+MAX_CAMERAS = 4  # cameras recorded at the same time; each gets its own thread
+MAX_CAMERA_NAME_LENGTH = 32
 WINDOW_NAME = "Whozbin Activity Recorder"
 
 PRESENCE_TRIGGER_SECONDS = 2.0
@@ -227,6 +231,65 @@ def build_config(settings: Settings | None = None) -> AppConfig:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CameraSetup:
+    """One camera to record: its label ("" for the unnamed single camera) and config."""
+
+    name: str
+    config: AppConfig
+
+
+def camera_folder_name(name: str) -> str:
+    """Folder-safe form of a camera label, e.g. ``"Cucina sud"`` -> ``"cucina-sud"``."""
+    slug = re.sub(r"[^a-z0-9_-]+", "-", name.strip().lower()).strip("-")
+    return slug[:MAX_CAMERA_NAME_LENGTH].rstrip("-")
+
+
+def camera_setup(template: AppConfig, name: str, source, fallback: bool = True) -> CameraSetup:
+    """Build the config of one camera from ``template`` (resolution, timers, detector...).
+
+    Named cameras record in ``recordings/<name>/``; an unnamed one keeps the plain
+    ``recordings/`` folder. ``source`` is None for the default camera.
+    """
+    source = setting_to_source(source) if isinstance(source, str) else source
+    may_fall_back = bool(fallback) and source is not None
+    output_dir = OUTPUT_DIR / camera_folder_name(name) if name.strip() else OUTPUT_DIR
+    config = replace(
+        template,
+        camera=replace(
+            template.camera,
+            source=source,
+            fallback=template.camera.index if may_fall_back else None,
+        ),
+        recording=replace(template.recording, output_dir=output_dir),
+    )
+    return CameraSetup(name.strip(), config)
+
+
+def build_camera_setups(settings: Settings) -> list[CameraSetup]:
+    """Configs of every configured camera; the first one is the primary camera."""
+    slots = settings.cameras
+    if len(slots) > MAX_CAMERAS:
+        raise ValueError(f"At most {MAX_CAMERAS} cameras are supported, {len(slots)} configured.")
+
+    named = len(slots) > 1
+    folders: set[str] = set()
+    setups = []
+    for slot in slots:
+        name = slot.name.strip()
+        if named and not name:
+            raise ValueError("Give every camera a name (Settings → Camera → Name).")
+        folder = camera_folder_name(name)
+        if name and not folder:
+            raise ValueError(f"Camera name {name!r} has no letters or digits.")
+        if folder and folder in folders:
+            raise ValueError(f"Camera name {name!r} is already used.")
+        folders.add(folder)
+        template = build_config(settings) if not setups else setups[0].config
+        setups.append(camera_setup(template, name, slot.source, slot.fallback))
+    return setups
+
+
 def parse_user_ids(raw: str) -> tuple[int, ...]:
     """Parse ``"123, 456"`` into user IDs, ignoring anything that is not an integer."""
     ids = []
@@ -241,8 +304,7 @@ def parse_user_ids(raw: str) -> tuple[int, ...]:
 def config_to_settings(config: AppConfig) -> Settings:
     """Derive the persistent settings represented by an :class:`AppConfig`."""
     return Settings(
-        camera_source=source_to_setting(config.camera.source),
-        camera_fallback=config.camera.fallback is not None,
+        cameras=[CameraSlot(source=source_to_setting(config.camera.source), fallback=config.camera.fallback is not None)],
         camera_width=config.camera.width,
         camera_height=config.camera.height,
         detector_backend=config.detector.backend,

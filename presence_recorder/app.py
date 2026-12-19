@@ -17,7 +17,7 @@ from presence_recorder.detectors.factory import create_detector
 from presence_recorder.models import RecorderState
 from presence_recorder.overlay import draw_overlay
 from presence_recorder.recorder import VideoRecorder
-from presence_recorder.settings import Settings, setting_to_source
+from presence_recorder.settings import CameraSlot, Settings, setting_to_source
 from presence_recorder.telegram_bot import TelegramBot
 from presence_recorder.telegram_uploader import TelegramUploader
 
@@ -108,16 +108,33 @@ class ActivityRecorderApp:
     to be executed on the loop thread, i.e. through ``submit``.
     """
 
-    def __init__(self, config: AppConfig, frontend: RecorderFrontend | None = None) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        frontend: RecorderFrontend | None = None,
+        *,
+        label: str = "",
+        uploader: TelegramUploader | None = None,
+        bot=None,
+    ) -> None:
+        """One camera -> detector -> recorder loop.
+
+        ``label`` names the camera in logs and Telegram messages. A multi-camera
+        :class:`presence_recorder.hub.RecorderHub` passes the uploader and bot it owns, so
+        that all its engines share one upload queue and one command bot.
+        """
         self.config = config
+        self.label = label
         self.state = RecorderState()
         self.camera = CameraManager(config.camera)
         self._detector_config = config.detector
         self.detector = create_detector(config.detector)
         self._recording_config = config.recording
         self.recorder = VideoRecorder(config.recording)
-        self.uploader = TelegramUploader(config.telegram)
-        self.bot = TelegramBot(config.telegram, self)
+        self.uploader = uploader if uploader is not None else TelegramUploader(config.telegram)
+        self.bot = bot if bot is not None else TelegramBot(config.telegram, self)
+        self._owns_services = uploader is None
+        self._tag = f"[{label}] " if label else ""
         self.frontend: RecorderFrontend = frontend or OpenCVFrontend(
             config.display.window_name
         )
@@ -354,7 +371,7 @@ class ActivityRecorderApp:
         except Exception as exc:
             self._handle_camera_failure(exc)
             return False
-        logging.info("Camera in use: %s", self.camera.describe())
+        logging.info("%sCamera in use: %s", self._tag, self.camera.describe())
         return True
 
     def _handle_camera_failure(self, exc: Exception) -> None:
@@ -362,7 +379,7 @@ class ActivityRecorderApp:
         self._camera_error = message
         if message != self._reported_camera_error:
             # Only log once per distinct error: WARNING+ logs are mirrored to Telegram.
-            logging.error("Camera unavailable: %s", message)
+            logging.error("%sCamera unavailable: %s", self._tag, message)
             self._reported_camera_error = message
         self.camera.release()
         self._sleep_while_running(self.camera.config.reconnect_delay_seconds)
@@ -391,12 +408,13 @@ class ActivityRecorderApp:
 
         self.camera.release()
         self.frontend.close()
-        self.bot.stop()
-        self.uploader.close()
+        if self._owns_services:
+            # A hub stops the shared uploader, bot and logging once all cameras are done.
+            self.bot.stop()
+            self.uploader.close()
+            logging.shutdown()
         self._stop_requested.set()
-        logging.info("Shutdown complete.")
-        # Close all logging handlers (including Telegram log handler)
-        logging.shutdown()
+        logging.info("%sShutdown complete.", self._tag)
 
     # ------------------------------------------------------------------
     # Commands (run on the loop thread)
@@ -503,7 +521,7 @@ class ActivityRecorderApp:
             return
         self._camera_error = None
         self._reported_camera_error = None
-        logging.info("Camera in use: %s", self.camera.describe())
+        logging.info("%sCamera in use: %s", self._tag, self.camera.describe())
 
     def set_trigger_seconds(self, seconds: float) -> None:
         self._replace_recording_config(trigger_seconds=max(0.0, float(seconds)))
@@ -599,18 +617,35 @@ class ActivityRecorderApp:
         self._clip_started_at = None
         self.state.clip_until = None
         self.notifications.put(
-            (f"Clip finished: {segments} segment(s) {how}.", self._clip_reply_to)
+            (f"{self._tag}Clip finished: {segments} segment(s) {how}.", self._clip_reply_to)
         )
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
     # Settings round-trip
     # ------------------------------------------------------------------
+    def current_config(self) -> AppConfig:
+        """The config as it is now, with every live change applied."""
+        return replace(
+            self.config,
+            camera=self.camera.config,
+            recording=self._recording_config,
+            detector=self._detector_config,
+            telegram=replace(
+                self.config.telegram, uploads_enabled=self.uploader.uploads_enabled
+            ),
+        )
+
     def current_settings(self) -> Settings:
         source = self.camera.source
         return Settings(
-            camera_source="" if source is None else str(source),
-            camera_fallback=self.camera.config.fallback is not None,
+            cameras=[
+                CameraSlot(
+                    name=self.label,
+                    source="" if source is None else str(source),
+                    fallback=self.camera.config.fallback is not None,
+                )
+            ],
             camera_width=self.camera.config.width,
             camera_height=self.camera.config.height,
             detector_backend=self._detector_config.backend,

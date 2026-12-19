@@ -132,11 +132,8 @@ class CameraManager:
         return self._open_index(index), f"{label} [{index}]"
 
     def _resolve_index(self, source) -> tuple[int, str]:
-        if not isinstance(source, str):
-            return int(source), "camera"
-
-        query = source.strip()
-        if query.isdigit():
+        query = str(source).strip()
+        if not isinstance(source, str) or query.isdigit():
             index = int(query)
             name = next((d.name for d in self.known_devices if d.index == index), "camera")
             return index, name

@@ -57,8 +57,16 @@ class TestHandleMessage:
     def test_bad_duration_never_reaches_engine(self):
         engine = MagicMock()
         bot = make_bot(engine=engine)
-        assert bot.handle_message("/clip abc", 42).startswith("Usage")
+        assert bot.handle_message("/clip 0", 42).startswith("At least")
+        assert bot.handle_message("/clip salotto -5", 42).startswith("At least")
         engine.call.assert_not_called()
+
+    def test_camera_name_is_passed_to_the_engine(self):
+        engine = MagicMock()
+        engine.record_clip.return_value = "salotto: Recording after 20s."
+        bot = make_bot(engine=engine)
+        assert bot.handle_message("/clip salotto 20", 42) == "salotto: Recording after 20s."
+        engine.record_clip.assert_called_once_with(20, reply_to=42, camera="salotto")
 
     def test_engine_timeout_is_reported(self):
         engine = MagicMock()

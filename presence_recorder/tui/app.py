@@ -33,7 +33,13 @@ from textual.widgets import (
 from textual_image.widget import AutoImage
 
 from presence_recorder.app import ActivityRecorderApp, NullFrontend, StatusSnapshot
-from presence_recorder.config import CAMERA_RESOLUTIONS, DETECTOR_BACKENDS
+from presence_recorder.hub import CameraChannel, RecorderHub
+from presence_recorder.config import (
+    CAMERA_RESOLUTIONS,
+    DETECTOR_BACKENDS,
+    MAX_CAMERAS,
+    camera_folder_name,
+)
 from presence_recorder.devices import CameraDevice, find_camera, list_cameras
 from presence_recorder.settings import (
     Settings,
@@ -53,6 +59,10 @@ CSS = """
     content-align: left middle; text-style: bold;
 }
 #stats { height: auto; padding: 0 1; margin-bottom: 1; }
+#cams { height: auto; padding: 0 1; margin-bottom: 1; }
+.row > Select { width: 44; }
+#sel_slot { width: 24; }
+#in_new_name { width: 20; }
 #crash { background: $error; color: $text; padding: 0 1; display: none; }
 #preview_box { height: 1fr; width: 100%; content-align: center middle; }
 #no_signal {
@@ -145,7 +155,7 @@ class WhozbinDashboard(App):
         Binding("a", "toggle_mode", "Auto/Manual"),
         Binding("p", "toggle_pause", "Pause"),
         Binding("d", "cycle_detector", "Detector"),
-        Binding("c", "cycle_camera", "Camera"),
+        Binding("c", "cycle_camera", "Camera"),  # next camera; with one camera, next device
         Binding("v", "toggle_preview", "Preview"),
         Binding("t", "toggle_telegram", "Telegram"),
         Binding("s", "save_settings", "Save"),
@@ -156,15 +166,24 @@ class WhozbinDashboard(App):
 
     def __init__(self, engine: ActivityRecorderApp, settings_path: Path | None = None) -> None:
         super().__init__()
+        if isinstance(engine, ActivityRecorderApp):
+            engine = RecorderHub.wrap(engine)  # one camera: same facade as a hub
         self.engine = engine
         self.settings_path = settings_path or default_settings_path()
-        engine.frontend = NullFrontend()
-        self._thread = threading.Thread(target=engine.run, name="whozbin-engine", daemon=True)
+        for channel in self.engine.channels:
+            channel.engine.frontend = NullFrontend()
+        self._slot_key: tuple[str, ...] | None = None  # camera names the slot select lists
+        # One loop thread per camera; the first one is started by the hub on mount.
+        self._thread = self.engine.prepare_channel(self.engine.channels[0])
         self._log_handler = QueueLogHandler()
         self._devices: list[CameraDevice] = []
         self._stopping = False
         self._last_preview_frame = -1
         self._synced: dict[str, object] = {}  # last value each select was aligned to
+
+    @property
+    def active(self) -> CameraChannel:
+        return self.engine.active
 
     def action_tab(self, tab_id: str) -> None:
         self.query_one(TabbedContent).active = tab_id
@@ -183,6 +202,7 @@ class WhozbinDashboard(App):
                 yield Static("", id="status")
                 yield Static("", id="stats")
                 yield Static("", id="crash")
+                yield Static("", id="cams")
                 with Container(id="preview_box"):
                     yield AutoImage(id="preview")
                 yield Static("", id="no_signal")
@@ -207,8 +227,27 @@ class WhozbinDashboard(App):
                     yield Row("Pause", Switch(id="sw_pause"), hint="stop detecting and recording")
 
                     yield Label("Camera", classes="section")
-                    yield Row("Device", Select(self.camera_options(), id="sel_camera", allow_blank=False), Button("Rescan", id="btn_rescan"))
-                    yield Row("Stream URL", Input(placeholder="rtsp://192.168.1.20:8080/h264", id="in_url"), Button("Use URL", id="btn_url"))
+                    yield Row(
+                        "Cameras",
+                        Select(self.slot_options(), value="0", id="sel_slot", allow_blank=False),
+                        Button("Rescan", id="btn_rescan"),
+                        Button("Remove", id="btn_remove", variant="error"),
+                        hint=f"shown here, and the one `r` records · max {MAX_CAMERAS}",
+                    )
+                    yield Row("Name", Input(id="in_name"), hint="clips folder, Telegram label, /clip <name>")
+                    yield Row("Device", Select(self.camera_options(), id="sel_camera", allow_blank=False))
+                    yield Row("Stream URL", Input(placeholder="http://192.168.1.186:4747/video", id="in_url"), Button("Use URL", id="btn_url"))
+                    yield Row(
+                        "Fallback",
+                        Switch(id="sw_fallback"),
+                        hint="use the default camera when this camera is missing",
+                    )
+                    yield Row(
+                        "Add camera",
+                        Input(placeholder="name, e.g. cucina", id="in_new_name"),
+                        Input(placeholder="device, index or http://…/video", id="in_new_source"),
+                        Button("Add", id="btn_add", variant="success"),
+                    )
                     yield Row(
                         "Resolution",
                         Select(
@@ -218,7 +257,6 @@ class WhozbinDashboard(App):
                             allow_blank=False,
                         ),
                     )
-                    yield Row("Fallback", Switch(id="sw_fallback"), hint="use the default camera when a named device is missing")
 
                     yield Label("Output", classes="section")
                     yield Row("Telegram", Switch(id="sw_telegram"), hint="upload finished clips")
@@ -241,7 +279,7 @@ class WhozbinDashboard(App):
     def on_mount(self) -> None:
         self._log_handler.install()
         self.refresh_devices()
-        self._thread.start()
+        self.engine.start()
         self.set_interval(STATUS_INTERVAL, self.refresh_status)
         self.set_interval(PREVIEW_INTERVAL, self.refresh_preview)
 
@@ -258,10 +296,20 @@ class WhozbinDashboard(App):
     # Key actions
     # ------------------------------------------------------------------
     def submit_engine(self, command, message: str | None = None) -> None:
-        """Run ``command(engine)`` on the recorder thread; optionally toast about it."""
+        """Run ``command(hub)``, which queues work on the cameras; optionally toast about it."""
         self.engine.submit(command)
         if message:
             self.notify(message)
+
+    def run_engine(self, command, error: str | None = None):
+        """Like :meth:`submit_engine` but returns the hub's answer (errors are reported)."""
+        try:
+            return command(self.engine)
+        except Exception as exc:  # noqa: BLE001 - reported to the user
+            logging.getLogger(__name__).debug("Command failed.", exc_info=True)
+            if error:
+                self.notify(f"{error}: {exc}", severity="error")
+            return None
 
     def action_toggle_recording(self) -> None:
         self.submit_engine(lambda e: e.toggle_recording())
@@ -280,6 +328,11 @@ class WhozbinDashboard(App):
         self.submit_engine(cycle)
 
     def action_cycle_camera(self) -> None:
+        if len(self.engine.channels) > 1:
+            channel = self.engine.cycle_active()
+            self._last_preview_frame = -1
+            self.notify(f"Showing {channel.display_name} — `r` records this camera")
+            return
         devices = self.refresh_devices()
         if not devices:
             self.notify("No cameras detected.", severity="warning")
@@ -321,6 +374,8 @@ class WhozbinDashboard(App):
         actions = {
             "btn_rescan": lambda: self.notify(f"Found {len(self.refresh_devices())} camera(s)."),
             "btn_url": lambda: self.use_url(self.query_one("#in_url", Input).value),
+            "btn_add": self.add_camera,
+            "btn_remove": self.remove_camera,
             "btn_save": self.save_settings,
             "btn_reload": self.reload_settings,
             "btn_open_folder": self.open_recordings_folder,
@@ -339,8 +394,39 @@ class WhozbinDashboard(App):
             return
         self.submit_engine(lambda e: e.set_camera_source(url), f"Opening stream {url}")
 
+    def add_camera(self) -> None:
+        name = self.query_one("#in_new_name", Input).value.strip()
+        source = self.query_one("#in_new_source", Input).value.strip()
+        error = self.run_engine(lambda e: e.add_camera(name, source))
+        if error:
+            self.notify(error, severity="warning")
+            return
+        self.query_one("#in_new_name", Input).value = ""
+        self.query_one("#in_new_source", Input).value = ""
+        self.notify(f"Camera {name} added; clips go to recordings/{camera_folder_name(name)}")
+
+    def remove_camera(self) -> None:
+        channel = self.active
+        removed = self.run_engine(lambda e: e.remove_camera(channel.name))
+        if removed:
+            self.notify(f"Camera {channel.display_name} removed")
+        elif channel.name:
+            self.notify("The last camera cannot be removed.", severity="warning")
+
+    @on(Input.Submitted, "#in_name")
+    def _name_submitted(self, event: Input.Submitted) -> None:
+        self.rename_camera(event.value)
+
+    def rename_camera(self, value: str) -> None:
+        channel = self.active
+        error = self.run_engine(lambda e: e.rename_camera(channel.name, value))
+        if error:
+            self.notify(error, severity="warning")
+        elif value.strip() != channel.name:
+            self.notify(f"Camera renamed to {channel.name}")
+
     def open_recordings_folder(self) -> None:
-        folder = Path(self.engine.config.recording.output_dir).resolve()
+        folder = self.engine.recordings_dir.resolve()
         folder.mkdir(parents=True, exist_ok=True)
         webbrowser.open(folder.as_uri())
 
@@ -382,6 +468,9 @@ class WhozbinDashboard(App):
         if select_id == "sel_detector":
             if value != self.engine.detector_backend:
                 self.submit_engine(lambda e: e.set_detector_backend(value), f"Detector: {value}")
+        elif select_id == "sel_slot":
+            self.submit_engine(lambda e: e.set_active(int(value)))
+            self._last_preview_frame = -1
         elif select_id == "sel_camera":
             self.submit_engine(lambda e: e.set_camera_source(value), f"Camera: {value}")
         elif select_id == "sel_resolution":
@@ -408,14 +497,21 @@ class WhozbinDashboard(App):
             for record in self._log_handler.drain():
                 log.write(record)
 
-        if not self._thread.is_alive():
-            crash = self.query_one("#crash", Static)
-            crash.update(" Recorder engine stopped unexpectedly — check the Log tab, then restart whozbin.")
+        stopped = self.engine.stopped_channels
+        crash = self.query_one("#crash", Static)
+        if stopped and not self.engine.running:
+            names = ", ".join(channel.display_name for channel in stopped)
+            crash.update(
+                f" ⚠  RECORDER STOPPED unexpectedly ({names}) — check the Log tab, then restart whozbin."
+            )
             crash.display = True
+        elif crash.display:
+            crash.display = False
 
         snapshot = self.engine.snapshot()
         self.render_status(snapshot)
         self.render_stats(snapshot)
+        self.render_cameras()
         self.sync_settings(snapshot)
         self.sync_preview_visibility(snapshot)
 
@@ -473,6 +569,45 @@ class WhozbinDashboard(App):
         else:
             widget.update(Text(" ○  IDLE — watching for activity", style="bold green"))
 
+    def render_cameras(self) -> None:
+        """One line per camera; hidden while there is a single one (the status says it all)."""
+        widget = self.query_one("#cams", Static)
+        summaries = self.engine.summaries()
+        widget.display = len(summaries) > 1
+        if not widget.display:
+            return
+        active_index = self.engine.channels.index(self.active)
+        now = time.monotonic()
+        lines = Text()
+        for index, (channel, c) in enumerate(zip(self.engine.channels, summaries)):
+            if not c.running:
+                state, style = "stopped — restart whozbin", "bold red"
+            elif c.camera_error:
+                state, style = f"⚠ {first_line(c.camera_error)}", "yellow"
+            elif c.paused:
+                state, style = "paused", "yellow"
+            elif c.recording:
+                state = f"● REC {format_duration(now - (channel.engine.snapshot().recording_started_at or now))}"
+                if c.clip_seconds_remaining is not None:
+                    state += f" · clip {c.clip_seconds_remaining:.0f}s left"
+                state, style = state, "bold red"
+            elif c.activity_detected:
+                state, style = "◷ activity", "yellow"
+            else:
+                state, style = "○ idle", "green"
+            frame = f"  {c.camera_label} · {c.processing_fps:.0f} fps" if c.frame_shape else ""
+            if index:
+                lines.append("\n")
+            lines.append_text(
+                Text.assemble(
+                    ("▶ " if index == active_index else "  ", "bold"),
+                    (f"{c.name}  ", "bold"),
+                    (state, style),
+                    (frame, "dim"),
+                )
+            )
+        widget.update(lines)
+
     def render_stats(self, s: StatusSnapshot) -> None:
         table = Table.grid(expand=True)
         for _ in range(2):
@@ -511,6 +646,7 @@ class WhozbinDashboard(App):
             self.set_select("sel_detector", s.detector_backend)
             self.set_select("sel_resolution", f"{self.engine.camera.config.width}x{self.engine.camera.config.height}")
             self.sync_camera_select()
+            self.sync_camera_section()
 
     def set_switch(self, switch_id: str, value: bool) -> None:
         self.query_one(f"#{switch_id}", Switch).value = value  # no-op unless it changes
@@ -527,6 +663,25 @@ class WhozbinDashboard(App):
                 widget.value = value
             except Exception:  # noqa: BLE001 - value not (yet) among the options
                 pass
+
+    def slot_options(self) -> list[tuple[str, str]]:
+        return [
+            (f"{position + 1}  {channel.display_name}", str(position))
+            for position, channel in enumerate(self.engine.channels)
+        ]
+
+    def sync_camera_section(self) -> None:
+        """Keep the camera list, the active slot and the name box in step with the hub."""
+        names = tuple(channel.name for channel in self.engine.channels)
+        if names != self._slot_key:
+            self._slot_key = names
+            select = self.query_one("#sel_slot", Select)
+            select.set_options(self.slot_options())
+            self._synced["sel_slot"] = select.value
+        self.set_select("sel_slot", str(self.engine.channels.index(self.active)))
+        name_input = self.query_one("#in_name", Input)
+        if self.active.name != name_input.value and self.focused is not name_input:
+            name_input.value = self.active.name
 
     def sync_camera_select(self) -> None:
         """Keep the camera select on the active device without disturbing the user."""
@@ -581,7 +736,7 @@ class WhozbinDashboard(App):
             text.append(first_line(s.camera_error) + "\n\n", style="yellow")
             text.append(
                 f"Retrying every {self.engine.camera.config.reconnect_delay_seconds:g}s. "
-                "Settings → Camera picks another device; `c` cycles cameras.",
+                "Settings → Camera picks another device; `c` shows the next camera.",
             )
         elif not s.preview_enabled:
             text = "Preview disabled — press v to enable."
